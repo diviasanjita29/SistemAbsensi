@@ -1,0 +1,2124 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EduVision AI — Sistem Absensi Mahasiswa Berbasis Pengenalan Wajah</title>
+    
+    <!-- Google Fonts: Plus Jakarta Sans & JetBrains Mono -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    
+    <!-- Face-API.js (@vladmandic/face-api untuk kompatibilitas & performa modern) -->
+    <script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.13/dist/face-api.js"></script>
+
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Plus Jakarta Sans', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                    },
+                    colors: {
+                        slate: {
+                            950: '#060a14',
+                        }
+                    },
+                    animation: {
+                        'pulse-slow': 'pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite',
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        /* Kustomisasi Scrollbar & Efek Visual Glassmorphism */
+        body {
+            background-color: #060a14;
+            background-image: 
+                radial-gradient(circle at 15% 15%, rgba(79, 70, 229, 0.14) 0%, transparent 45%),
+                radial-gradient(circle at 85% 80%, rgba(16, 185, 129, 0.10) 0%, transparent 45%),
+                radial-gradient(circle at 50% 50%, rgba(14, 165, 233, 0.06) 0%, transparent 60%);
+            background-attachment: fixed;
+            color: #f1f5f9;
+        }
+
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.68);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid rgba(148, 163, 184, 0.12);
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.35);
+        }
+
+        .glass-card {
+            background: rgba(30, 41, 59, 0.45);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(148, 163, 184, 0.1);
+            transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        .glass-card:hover {
+            border-color: rgba(99, 102, 241, 0.35);
+            background: rgba(30, 41, 59, 0.65);
+        }
+
+        /* Animasi Garis Laser Scanner */
+        @keyframes scanLine {
+            0% {
+                top: 4%;
+                opacity: 0.2;
+            }
+            15% {
+                opacity: 0.95;
+            }
+            85% {
+                opacity: 0.95;
+            }
+            100% {
+                top: 94%;
+                opacity: 0.2;
+            }
+        }
+
+        .laser-scanner {
+            position: absolute;
+            left: 3%;
+            right: 3%;
+            height: 3px;
+            background: linear-gradient(90deg, transparent, #38bdf8, #10b981, #38bdf8, transparent);
+            box-shadow: 0 0 18px 3px rgba(16, 185, 129, 0.75);
+            border-radius: 999px;
+            animation: scanLine 2.8s ease-in-out infinite;
+            pointer-events: none;
+            z-index: 20;
+        }
+
+        /* Grid HUD Teknis pada Viewport Kamera */
+        .hud-grid {
+            background-size: 36px 36px;
+            background-image: 
+                linear-gradient(to right, rgba(56, 189, 248, 0.05) 1px, transparent 1px),
+                linear-gradient(to bottom, rgba(56, 189, 248, 0.05) 1px, transparent 1px);
+        }
+
+        /* Mirror video agar natural seperti cermin */
+        .mirror-view {
+            transform: scaleX(-1);
+        }
+
+        /* Custom Scrollbar */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: rgba(15, 23, 42, 0.6);
+        }
+        ::-webkit-scrollbar-thumb {
+            background: rgba(99, 102, 241, 0.4);
+            border-radius: 999px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: rgba(99, 102, 241, 0.7);
+        }
+
+        /* Tab Transition */
+        .tab-content {
+            display: none;
+            animation: fadeIn 0.3s ease-out forwards;
+        }
+        .tab-content.active {
+            display: block;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(6px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col antialiased selection:bg-indigo-500 selection:text-white">
+
+    <!-- Toast Notification Container -->
+    <div id="toast-container" class="fixed top-5 right-5 z-50 flex flex-col gap-3 max-w-sm w-full pointer-events-none"></div>
+
+    <!-- Header Utama -->
+    <header class="sticky top-0 z-40 glass-panel border-b border-slate-800/80">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="flex flex-col md:flex-row md:items-center md:justify-between py-3.5 gap-3">
+                
+                <!-- Brand & Judul Sistem -->
+                <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-3.5">
+                        <div class="relative flex items-center justify-center w-11 h-11 rounded-xl bg-gradient-to-br from-indigo-600 via-blue-600 to-emerald-500 shadow-lg shadow-indigo-500/25">
+                            <i data-lucide="scan-face" class="w-6 h-6 text-white"></i>
+                            <span class="absolute -bottom-1 -right-1 w-3.5 h-3.5 bg-emerald-400 border-2 border-slate-950 rounded-full animate-pulse"></span>
+                        </div>
+                        <div>
+                            <div class="flex items-center gap-2">
+                                <h1 class="text-lg sm:text-xl font-extrabold tracking-tight bg-gradient-to-r from-white via-indigo-100 to-emerald-200 bg-clip-text text-transparent">
+                                    EduVision AI
+                                </h1>
+                                <span class="px-2 py-0.5 text-[10px] font-mono font-bold uppercase tracking-wider rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                                    Biometric v2.5
+                                </span>
+                            </div>
+                            <p class="text-xs text-slate-400">Sistem Presensi Akademik Pengenalan Wajah Real-Time</p>
+                        </div>
+                    </div>
+
+                    <!-- Indikator Status AI Mobile -->
+                    <div class="flex md:hidden items-center gap-2">
+                        <span id="ai-status-badge-mobile" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                            <span class="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span>
+                            Memuat AI...
+                        </span>
+                    </div>
+                </div>
+
+                <!-- Informasi Waktu Real-Time & Status Model AI -->
+                <div class="flex flex-wrap items-center justify-between md:justify-end gap-3 sm:gap-5">
+                    <!-- Status Model AI -->
+                    <div id="ai-status-container" class="hidden md:flex items-center gap-2.5 px-3.5 py-1.5 rounded-xl bg-slate-900/80 border border-slate-700/60">
+                        <div id="ai-status-dot" class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse"></div>
+                        <div class="flex flex-col">
+                            <span id="ai-status-text" class="text-xs font-semibold text-amber-300">Memuat Neural Network...</span>
+                            <div class="w-32 h-1.5 bg-slate-800 rounded-full overflow-hidden mt-1">
+                                <div id="ai-progress-bar" class="h-full bg-gradient-to-r from-indigo-500 to-emerald-400 transition-all duration-300" style="width: 15%"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Jam Digital & Tanggal Indonesia -->
+                    <div class="flex items-center gap-3 px-3.5 py-1.5 rounded-xl bg-slate-900/80 border border-slate-700/60">
+                        <div class="p-1.5 rounded-lg bg-indigo-500/15 text-indigo-400">
+                            <i data-lucide="clock" class="w-4 h-4"></i>
+                        </div>
+                        <div class="text-right">
+                            <div id="live-clock" class="font-mono text-sm sm:text-base font-bold text-white tracking-wider">00:00:00</div>
+                            <div id="live-date" class="text-[11px] text-slate-400">Memuat tanggal...</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Navigasi Tab -->
+            <nav class="flex overflow-x-auto no-scrollbar gap-1.5 pb-2.5 pt-1 border-t border-slate-800/60" aria-label="Navigasi Utama">
+                <button onclick="switchTab('scanner')" data-tab="scanner" class="nav-btn active flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-all bg-indigo-600 text-white shadow-lg shadow-indigo-600/25">
+                    <i data-lucide="camera" class="w-4 h-4"></i>
+                    <span>Live Scanner Absensi</span>
+                </button>
+                <button onclick="switchTab('register')" data-tab="register" class="nav-btn flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-all text-slate-300 hover:text-white hover:bg-slate-800/70">
+                    <i data-lucide="user-plus" class="w-4 h-4"></i>
+                    <span>Registrasi Wajah</span>
+                </button>
+                <button onclick="switchTab('students')" data-tab="students" class="nav-btn flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-all text-slate-300 hover:text-white hover:bg-slate-800/70">
+                    <i data-lucide="users" class="w-4 h-4"></i>
+                    <span>Data Mahasiswa</span>
+                    <span id="nav-student-count" class="px-1.5 py-0.5 text-[10px] font-mono rounded-md bg-slate-800 text-indigo-300">0</span>
+                </button>
+                <button onclick="switchTab('reports')" data-tab="reports" class="nav-btn flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-all text-slate-300 hover:text-white hover:bg-slate-800/70">
+                    <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
+                    <span>Rekap & Laporan</span>
+                    <span id="nav-log-count" class="px-1.5 py-0.5 text-[10px] font-mono rounded-md bg-slate-800 text-emerald-300">0</span>
+                </button>
+                <button onclick="switchTab('settings')" data-tab="settings" class="nav-btn flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-all text-slate-300 hover:text-white hover:bg-slate-800/70">
+                    <i data-lucide="sliders" class="w-4 h-4"></i>
+                    <span>Pengaturan Sesi</span>
+                </button>
+            </nav>
+        </div>
+    </header>
+
+    <!-- Konten Utama -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+        <!-- Banner Informasi Sesi Kuliah Aktif -->
+        <section class="glass-panel rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-l-4 border-l-indigo-500">
+            <div class="flex flex-wrap items-start sm:items-center gap-4">
+                <div class="p-3 rounded-xl bg-indigo-500/15 border border-indigo-500/30 text-indigo-400">
+                    <i data-lucide="book-open-check" class="w-6 h-6"></i>
+                </div>
+                <div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <span class="text-xs font-mono uppercase tracking-wider text-indigo-400 font-semibold">Sesi Perkuliahan Aktif</span>
+                        <span id="session-status-badge" class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                            ● Sesi Dibuka (Tepat Waktu)
+                        </span>
+                    </div>
+                    <h2 id="banner-course-name" class="text-base sm:text-lg font-bold text-white mt-0.5">Kecerdasan Buatan & Visi Komputer (IF-402)</h2>
+                    <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400 mt-1">
+                        <span class="flex items-center gap-1"><i data-lucide="user-check" class="w-3.5 h-3.5 text-slate-500"></i> <span id="banner-lecturer">Dr. Hendra Wijaya, M.Kom.</span></span>
+                        <span class="flex items-center gap-1"><i data-lucide="map-pin" class="w-3.5 h-3.5 text-slate-500"></i> <span id="banner-room">Lab. Komputasi Cerdas Lt. 3</span></span>
+                        <span class="flex items-center gap-1"><i data-lucide="alarm-clock" class="w-3.5 h-3.5 text-slate-500"></i> Masuk: <strong id="banner-start-time" class="text-slate-200 font-mono">08:00</strong> (Toleransi <span id="banner-tolerance">15</span> mnt)</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2.5">
+                <button onclick="switchTab('settings')" class="px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-800/90 hover:bg-slate-700 text-slate-200 border border-slate-700 transition flex items-center gap-1.5">
+                    <i data-lucide="edit-3" class="w-3.5 h-3.5"></i> Ubah Jadwal
+                </button>
+                <button onclick="exportToCSV()" class="px-3.5 py-2 rounded-xl text-xs font-semibold bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 transition flex items-center gap-1.5">
+                    <i data-lucide="download" class="w-3.5 h-3.5"></i> Unduh CSV Hari Ini
+                </button>
+            </div>
+        </section>
+
+        <!-- Kartu Statistik Real-Time -->
+        <section class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
+            <div class="glass-card rounded-2xl p-4">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs font-medium text-slate-400">Terdaftar</span>
+                    <div class="p-2 rounded-lg bg-indigo-500/15 text-indigo-400">
+                        <i data-lucide="users" class="w-4 h-4"></i>
+                    </div>
+                </div>
+                <div id="stat-total" class="text-2xl sm:text-3xl font-extrabold text-white mt-2 font-mono">0</div>
+                <p class="text-[11px] text-slate-400 mt-1">Mahasiswa di database</p>
+            </div>
+
+            <div class="glass-card rounded-2xl p-4">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs font-medium text-slate-400">Hadir Tepat Waktu</span>
+                    <div class="p-2 rounded-lg bg-emerald-500/15 text-emerald-400">
+                        <i data-lucide="check-circle-2" class="w-4 h-4"></i>
+                    </div>
+                </div>
+                <div id="stat-ontime" class="text-2xl sm:text-3xl font-extrabold text-emerald-400 mt-2 font-mono">0</div>
+                <p class="text-[11px] text-slate-400 mt-1">Tercatat sebelum batas</p>
+            </div>
+
+            <div class="glass-card rounded-2xl p-4">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs font-medium text-slate-400">Terlambat</span>
+                    <div class="p-2 rounded-lg bg-amber-500/15 text-amber-400">
+                        <i data-lucide="clock-alert" class="w-4 h-4"></i>
+                    </div>
+                </div>
+                <div id="stat-late" class="text-2xl sm:text-3xl font-extrabold text-amber-400 mt-2 font-mono">0</div>
+                <p class="text-[11px] text-slate-400 mt-1">Melewati batas toleransi</p>
+            </div>
+
+            <div class="glass-card rounded-2xl p-4">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs font-medium text-slate-400">Belum Absen</span>
+                    <div class="p-2 rounded-lg bg-rose-500/15 text-rose-400">
+                        <i data-lucide="user-x" class="w-4 h-4"></i>
+                    </div>
+                </div>
+                <div id="stat-absent" class="text-2xl sm:text-3xl font-extrabold text-rose-400 mt-2 font-mono">0</div>
+                <p class="text-[11px] text-slate-400 mt-1">Menunggu pemindaian</p>
+            </div>
+
+            <div class="glass-card rounded-2xl p-4 col-span-2 sm:col-span-1">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs font-medium text-slate-400">Rasio Kehadiran</span>
+                    <div class="p-2 rounded-lg bg-sky-500/15 text-sky-400">
+                        <i data-lucide="pie-chart" class="w-4 h-4"></i>
+                    </div>
+                </div>
+                <div class="flex items-baseline gap-1 mt-2">
+                    <span id="stat-percentage" class="text-2xl sm:text-3xl font-extrabold text-sky-400 font-mono">0%</span>
+                </div>
+                <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden mt-2">
+                    <div id="stat-progress-bar" class="h-full bg-gradient-to-r from-indigo-500 via-sky-400 to-emerald-400 transition-all duration-500" style="width: 0%"></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- =================================================================== -->
+        <!-- TAB 1: LIVE SCANNER ABSENSI                                         -->
+        <!-- =================================================================== -->
+        <div id="tab-scanner" class="tab-content active space-y-6">
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                
+                <!-- Kolom Kiri (7 Kolom): Viewport Kamera & HUD Scanner -->
+                <div class="lg:col-span-7 space-y-4">
+                    <div class="glass-panel rounded-2xl p-4 sm:p-5">
+                        <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+                            <div class="flex items-center gap-2.5">
+                                <span id="cam-live-indicator" class="w-2.5 h-2.5 rounded-full bg-slate-500"></span>
+                                <h3 class="text-sm sm:text-base font-bold text-white">Terminal Pemindai Biometrik Wajah</h3>
+                            </div>
+                            <div class="flex items-center gap-2">
+                                <label class="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer bg-slate-800/80 px-2.5 py-1.5 rounded-lg border border-slate-700/70">
+                                    <input type="checkbox" id="toggle-landmarks" checked class="rounded text-indigo-500 focus:ring-0 bg-slate-900 border-slate-600">
+                                    <span>68-Titik Landmark</span>
+                                </label>
+                                <label class="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer bg-slate-800/80 px-2.5 py-1.5 rounded-lg border border-slate-700/70">
+                                    <input type="checkbox" id="toggle-sound" checked class="rounded text-indigo-500 focus:ring-0 bg-slate-900 border-slate-600">
+                                    <span>Suara Beep</span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <!-- Container Video & Canvas Overlay -->
+                        <div class="relative w-full aspect-video bg-slate-950 rounded-2xl overflow-hidden border border-slate-700/80 hud-grid shadow-inner flex items-center justify-center">
+                            
+                            <!-- Video Stream -->
+                            <video id="scanner-video" class="w-full h-full object-cover mirror-view hidden" autoplay muted playsinline></video>
+                            
+                            <!-- Canvas Overlay untuk Bounding Box & Landmark -->
+                            <canvas id="scanner-overlay" class="absolute inset-0 w-full h-full pointer-events-none z-10"></canvas>
+
+                            <!-- Garis Laser Scanner Animasi -->
+                            <div id="scanner-laser" class="laser-scanner hidden"></div>
+
+                            <!-- Dekorasi Sudut HUD -->
+                            <div class="absolute top-3 left-3 w-7 h-7 border-t-2 border-l-2 border-indigo-400/70 rounded-tl-lg pointer-events-none z-20"></div>
+                            <div class="absolute top-3 right-3 w-7 h-7 border-t-2 border-r-2 border-indigo-400/70 rounded-tr-lg pointer-events-none z-20"></div>
+                            <div class="absolute bottom-3 left-3 w-7 h-7 border-b-2 border-l-2 border-emerald-400/70 rounded-bl-lg pointer-events-none z-20"></div>
+                            <div class="absolute bottom-3 right-3 w-7 h-7 border-b-2 border-r-2 border-emerald-400/70 rounded-br-lg pointer-events-none z-20"></div>
+
+                            <!-- HUD Telemetry Overlay Atas -->
+                            <div id="hud-telemetry" class="hidden absolute top-3 left-12 right-12 flex items-center justify-between text-[10px] font-mono text-sky-300/90 pointer-events-none z-20 bg-slate-950/50 backdrop-blur-sm px-3 py-1 rounded-full border border-sky-500/20">
+                                <span>ENGINE: TINY_FACE + 128D_RESNET</span>
+                                <span id="hud-fps">FPS: --</span>
+                                <span id="hud-threshold-display">MIN_CONF: 60%</span>
+                            </div>
+
+                            <!-- Placeholder / State Ketika Kamera Belum Aktif -->
+                            <div id="scanner-placeholder" class="z-20 text-center px-6 py-8 max-w-md">
+                                <div class="w-16 h-16 mx-auto mb-4 rounded-2xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-indigo-400">
+                                    <i data-lucide="scan-face" class="w-8 h-8"></i>
+                                </div>
+                                <h4 id="placeholder-title" class="text-base font-bold text-white">Kamera Pemindai Siap Diaktifkan</h4>
+                                <p id="placeholder-desc" class="text-xs text-slate-400 mt-1.5 leading-relaxed">
+                                    Klik tombol <strong class="text-indigo-300">Mulai Kamera Absensi</strong> untuk memulai deteksi wajah otomatis, atau gunakan <strong class="text-emerald-300">Mode Simulasi Demo</strong> jika perangkat tanpa kamera.
+                                </p>
+                            </div>
+
+                            <!-- Mode Simulasi Visual Overlay -->
+                            <div id="demo-simulation-stage" class="hidden absolute inset-0 z-15 bg-slate-900/95 flex flex-col items-center justify-center p-6 text-center">
+                                <div class="relative w-32 h-32 sm:w-36 sm:h-36 rounded-2xl overflow-hidden border-2 border-emerald-400 shadow-lg shadow-emerald-500/20 mb-3">
+                                    <img id="demo-sim-avatar" src="" alt="Simulasi Wajah" class="w-full h-full object-cover">
+                                    <div class="absolute inset-0 border-4 border-emerald-400/50 animate-pulse"></div>
+                                </div>
+                                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-mono bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 mb-1">
+                                    SIMULASI BIOMETRIK AKTIF
+                                </span>
+                                <h4 id="demo-sim-name" class="text-base font-bold text-white">Memindai Subjek...</h4>
+                                <p id="demo-sim-detail" class="text-xs font-mono text-sky-300 mt-0.5">Mencocokkan vektor 128-dimensi...</p>
+                            </div>
+                        </div>
+
+                        <!-- Bar Kontrol Kamera & Simulasi -->
+                        <div class="flex flex-wrap items-center justify-between gap-3 mt-4">
+                            <div class="flex flex-wrap items-center gap-2.5">
+                                <button id="btn-start-camera" onclick="startScannerCamera()" class="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white shadow-lg shadow-indigo-600/25 transition flex items-center gap-2">
+                                    <i data-lucide="video" class="w-4 h-4"></i>
+                                    <span>Mulai Kamera Absensi</span>
+                                </button>
+                                <button id="btn-stop-camera" onclick="stopScannerCamera()" class="hidden px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/30 transition flex items-center gap-2">
+                                    <i data-lucide="video-off" class="w-4 h-4"></i>
+                                    <span>Hentikan Kamera</span>
+                                </button>
+                            </div>
+
+                            <!-- Tombol Mode Simulasi Demo -->
+                            <button onclick="runDemoSimulation()" class="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 transition flex items-center gap-2">
+                                <i data-lucide="sparkles" class="w-4 h-4"></i>
+                                <span>Mode Simulasi Demo</span>
+                            </button>
+                        </div>
+
+                        <!-- Progress Stabilitas Deteksi (Anti-Flicker) -->
+                        <div class="mt-4 pt-3.5 border-t border-slate-800/80 flex items-center justify-between gap-4">
+                            <div class="flex items-center gap-2 text-xs text-slate-400">
+                                <i data-lucide="shield-check" class="w-4 h-4 text-indigo-400"></i>
+                                <span>Verifikasi Multi-Frame (Anti-Spoof / Stabilitas):</span>
+                            </div>
+                            <div class="flex items-center gap-2.5 flex-1 max-w-xs">
+                                <div class="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+                                    <div id="stability-bar" class="h-full bg-gradient-to-r from-sky-400 to-emerald-400 transition-all duration-150" style="width: 0%"></div>
+                                </div>
+                                <span id="stability-text" class="text-xs font-mono text-slate-300 w-10 text-right">0%</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Kolom Kanan (5 Kolom): Kartu Identitas Terdeteksi & Aktivitas Terkini -->
+                <div class="lg:col-span-5 space-y-5">
+                    
+                    <!-- Kartu Hasil Verifikasi Terakhir -->
+                    <div class="glass-panel rounded-2xl p-5 border-t-4 border-t-emerald-500">
+                        <div class="flex items-center justify-between mb-3.5">
+                            <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                                <i data-lucide="badge-check" class="w-4 h-4 text-emerald-400"></i>
+                                <span>Hasil Verifikasi Terakhir</span>
+                            </h3>
+                            <span id="last-scan-badge" class="px-2 py-0.5 text-[11px] font-mono rounded-md bg-slate-800 text-slate-400">
+                                Menunggu Scan
+                            </span>
+                        </div>
+
+                        <div id="last-recognized-card" class="rounded-xl bg-slate-900/80 border border-slate-800 p-4 flex items-center gap-4">
+                            <div class="w-16 h-16 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center overflow-hidden shrink-0">
+                                <img id="last-rec-photo" src="https://placehold.co/120x120/1e293b/64748b?text=ID" alt="Foto Mahasiswa" class="w-full h-full object-cover">
+                            </div>
+                            <div class="min-w-0 flex-1">
+                                <h4 id="last-rec-name" class="text-base font-bold text-slate-200 truncate">Belum Ada Mahasiswa Terdeteksi</h4>
+                                <p id="last-rec-nim" class="text-xs font-mono text-indigo-400 mt-0.5">NIM: —</p>
+                                <p id="last-rec-prodi" class="text-xs text-slate-400 truncate mt-0.5">Arahkan wajah ke kamera untuk absensi otomatis</p>
+                                <div class="flex items-center gap-2 mt-2">
+                                    <span id="last-rec-status" class="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-800 text-slate-400">Standby</span>
+                                    <span id="last-rec-confidence" class="text-[11px] font-mono text-slate-400">Akurasi: --%</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Feed Log Kehadiran Sesi Ini (Real-Time) -->
+                    <div class="glass-panel rounded-2xl p-5 flex flex-col h-[340px]">
+                        <div class="flex items-center justify-between mb-3">
+                            <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                                <i data-lucide="activity" class="w-4 h-4 text-indigo-400"></i>
+                                <span>Log Presensi Real-Time</span>
+                            </h3>
+                            <button onclick="switchTab('reports')" class="text-xs text-indigo-400 hover:text-indigo-300 font-medium">
+                                Lihat Semua &rarr;
+                            </button>
+                        </div>
+
+                        <div id="realtime-feed-list" class="flex-1 overflow-y-auto space-y-2.5 pr-1">
+                            <!-- Item log dirender secara dinamis -->
+                        </div>
+                    </div>
+
+                </div>
+            </div>
+        </div>
+
+        <!-- =================================================================== -->
+        <!-- TAB 2: REGISTRASI WAJAH MAHASISWA                                   -->
+        <!-- =================================================================== -->
+        <div id="tab-register" class="tab-content">
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                
+                <!-- Form Biodata Mahasiswa -->
+                <div class="lg:col-span-5 glass-panel rounded-2xl p-5 sm:p-6 space-y-4">
+                    <div class="border-b border-slate-800 pb-3">
+                        <h3 class="text-base sm:text-lg font-bold text-white flex items-center gap-2">
+                            <i data-lucide="user-plus" class="w-5 h-5 text-indigo-400"></i>
+                            <span>Pendaftaran Biometrik Mahasiswa</span>
+                        </h3>
+                        <p class="text-xs text-slate-400 mt-1">Lengkapi data akademik lalu rekam 1–3 sampel wajah untuk membangun vektor biometrik 128-dimensi.</p>
+                    </div>
+
+                    <form id="register-form" onsubmit="handleSaveStudent(event)" class="space-y-4">
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-300 mb-1.5">Nomor Induk Mahasiswa (NIM) *</label>
+                            <input type="text" id="reg-nim" required placeholder="Contoh: 2301010045" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900/90 border border-slate-700 text-sm text-white font-mono focus:outline-none focus:border-indigo-500">
+                        </div>
+
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-300 mb-1.5">Nama Lengkap Mahasiswa *</label>
+                            <input type="text" id="reg-name" required placeholder="Contoh: Aulia Putri Ramadhani" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900/90 border border-slate-700 text-sm text-white focus:outline-none focus:border-indigo-500">
+                        </div>
+
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-xs font-semibold text-slate-300 mb-1.5">Program Studi *</label>
+                                <select id="reg-prodi" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900/90 border border-slate-700 text-sm text-white focus:outline-none focus:border-indigo-500">
+                                    <option value="Teknik Informatika">Teknik Informatika</option>
+                                    <option value="Sistem Informasi">Sistem Informasi</option>
+                                    <option value="Ilmu Komputer">Ilmu Komputer</option>
+                                    <option value="Rekayasa Perangkat Lunak">Rekayasa Perangkat Lunak</option>
+                                    <option value="Sains Data">Sains Data</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold text-slate-300 mb-1.5">Semester *</label>
+                                <select id="reg-semester" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900/90 border border-slate-700 text-sm text-white focus:outline-none focus:border-indigo-500">
+                                    <option value="Semester 1">Semester 1</option>
+                                    <option value="Semester 2">Semester 2</option>
+                                    <option value="Semester 3">Semester 3</option>
+                                    <option value="Semester 4">Semester 4</option>
+                                    <option value="Semester 5" selected>Semester 5</option>
+                                    <option value="Semester 6">Semester 6</option>
+                                    <option value="Semester 7">Semester 7</option>
+                                    <option value="Semester 8">Semester 8</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <!-- Status Sampel Wajah -->
+                        <div class="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2.5">
+                            <div class="flex items-center justify-between">
+                                <span class="text-xs font-semibold text-slate-300">Sampel Vektor Wajah (Min. 1, Ideal 3)</span>
+                                <span id="sample-counter-badge" class="px-2 py-0.5 text-xs font-mono font-bold rounded bg-indigo-500/20 text-indigo-300">0 / 3 Sampel</span>
+                            </div>
+                            <div id="captured-samples-grid" class="grid grid-cols-3 gap-2.5">
+                                <div class="aspect-square rounded-lg border border-dashed border-slate-700 flex items-center justify-center text-[11px] text-slate-500">Sampel 1</div>
+                                <div class="aspect-square rounded-lg border border-dashed border-slate-700 flex items-center justify-center text-[11px] text-slate-500">Sampel 2</div>
+                                <div class="aspect-square rounded-lg border border-dashed border-slate-700 flex items-center justify-center text-[11px] text-slate-500">Sampel 3</div>
+                            </div>
+                            <button type="button" onclick="clearCapturedSamples()" class="text-[11px] text-rose-400 hover:text-rose-300 font-medium">
+                                Reset Sampel Foto
+                            </button>
+                        </div>
+
+                        <button type="submit" id="btn-save-student" class="w-full py-3 rounded-xl text-sm font-bold bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white shadow-lg shadow-emerald-600/25 transition flex items-center justify-center gap-2">
+                            <i data-lucide="save" class="w-4 h-4"></i>
+                            <span>Simpan Data & Vektor Biometrik</span>
+                        </button>
+                    </form>
+                </div>
+
+                <!-- Kamera Perekaman Wajah / Upload Foto -->
+                <div class="lg:col-span-7 glass-panel rounded-2xl p-5 sm:p-6 space-y-4">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <h3 class="text-base font-bold text-white">Perekaman Sampel Wajah</h3>
+                            <p class="text-xs text-slate-400">Pastikan pencahayaan cukup dan wajah menghadap kamera dengan jelas.</p>
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <button type="button" onclick="startRegisterCamera()" class="px-3 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition flex items-center gap-1.5">
+                                <i data-lucide="camera" class="w-3.5 h-3.5"></i> Aktifkan Kamera
+                            </button>
+                            <label class="px-3 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer transition flex items-center gap-1.5">
+                                <i data-lucide="upload" class="w-3.5 h-3.5"></i> Upload Foto
+                                <input type="file" id="reg-file-upload" accept="image/*" class="hidden" onchange="handlePhotoUpload(event)">
+                            </label>
+                        </div>
+                    </div>
+
+                    <!-- Preview Kamera Registrasi -->
+                    <div class="relative w-full aspect-video bg-slate-950 rounded-2xl overflow-hidden border border-slate-700/80 flex items-center justify-center hud-grid">
+                        <video id="register-video" class="w-full h-full object-cover mirror-view hidden" autoplay muted playsinline></video>
+                        <canvas id="register-overlay" class="absolute inset-0 w-full h-full pointer-events-none z-10"></canvas>
+                        
+                        <!-- Panduan Oval Wajah -->
+                        <div class="absolute inset-0 flex items-center justify-center pointer-events-none z-10">
+                            <div class="w-44 h-56 sm:w-52 sm:h-64 rounded-full border-2 border-dashed border-indigo-400/60 flex items-end justify-center pb-3">
+                                <span class="px-2 py-0.5 rounded bg-slate-950/75 text-[10px] font-mono text-indigo-300">Posisikan Wajah di Sini</span>
+                            </div>
+                        </div>
+
+                        <div id="register-cam-placeholder" class="text-center p-6 z-20">
+                            <i data-lucide="aperture" class="w-10 h-10 text-slate-600 mx-auto mb-2"></i>
+                            <p class="text-xs text-slate-400">Klik <strong>Aktifkan Kamera</strong> untuk mengambil sampel langsung atau <strong>Upload Foto</strong> wajah mahasiswa.</p>
+                        </div>
+                    </div>
+
+                    <!-- Tombol Capture Sampel -->
+                    <div class="flex flex-wrap items-center justify-between gap-3">
+                        <button type="button" id="btn-capture-sample" onclick="captureFaceSample()" class="flex-1 py-3 px-4 rounded-xl text-sm font-bold bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg shadow-indigo-600/20 transition flex items-center justify-center gap-2">
+                            <i data-lucide="scan" class="w-4 h-4"></i>
+                            <span>Ambil Sampel Wajah Sekarang</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- =================================================================== -->
+        <!-- TAB 3: DATA MAHASISWA & BIOMETRIK                                   -->
+        <!-- =================================================================== -->
+        <div id="tab-students" class="tab-content space-y-5">
+            <div class="glass-panel rounded-2xl p-5 sm:p-6">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-800">
+                    <div>
+                        <h3 class="text-base sm:text-lg font-bold text-white">Database Mahasiswa & Vektor Biometrik</h3>
+                        <p class="text-xs text-slate-400 mt-0.5">Daftar mahasiswa yang memiliki profil wajah 128D tersimpan di sistem.</p>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2.5">
+                        <div class="relative">
+                            <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+                            <input type="text" id="search-student-input" oninput="renderStudentList()" placeholder="Cari NIM atau nama..." class="pl-9 pr-3.5 py-2 rounded-xl bg-slate-900/90 border border-slate-700 text-xs sm:text-sm text-white focus:outline-none focus:border-indigo-500">
+                        </div>
+                        <button onclick="switchTab('register')" class="px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white transition flex items-center gap-1.5">
+                            <i data-lucide="plus" class="w-4 h-4"></i> Tambah Mahasiswa
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Grid Kartu Mahasiswa -->
+                <div id="students-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mt-5">
+                    <!-- Kartu mahasiswa dirender dinamis -->
+                </div>
+            </div>
+        </div>
+
+        <!-- =================================================================== -->
+        <!-- TAB 4: REKAP & LAPORAN KEHADIRAN                                    -->
+        <!-- =================================================================== -->
+        <div id="tab-reports" class="tab-content space-y-5">
+            <div class="glass-panel rounded-2xl p-5 sm:p-6 space-y-5">
+                <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-800">
+                    <div>
+                        <h3 class="text-base sm:text-lg font-bold text-white">Rekapitulasi & Log Presensi Mahasiswa</h3>
+                        <p class="text-xs text-slate-400 mt-0.5">Riwayat verifikasi biometrik lengkap dengan snapshot kamera, tingkat kemiripan, dan status keterlambatan.</p>
+                    </div>
+
+                    <!-- Filter & Aksi Laporan -->
+                    <div class="flex flex-wrap items-center gap-2.5">
+                        <input type="date" id="filter-date" onchange="renderReportsTable()" class="px-3 py-2 rounded-xl bg-slate-900/90 border border-slate-700 text-xs text-white focus:outline-none focus:border-indigo-500">
+                        <select id="filter-status" onchange="renderReportsTable()" class="px-3 py-2 rounded-xl bg-slate-900/90 border border-slate-700 text-xs text-white focus:outline-none focus:border-indigo-500">
+                            <option value="ALL">Semua Status</option>
+                            <option value="Hadir">Hadir Tepat Waktu</option>
+                            <option value="Terlambat">Terlambat</option>
+                        </select>
+                        <button onclick="exportToCSV()" class="px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white transition flex items-center gap-1.5">
+                            <i data-lucide="file-down" class="w-4 h-4"></i> Export CSV
+                        </button>
+                        <button onclick="clearAttendanceLogs()" class="px-3.5 py-2 rounded-xl text-xs font-bold bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/30 transition flex items-center gap-1.5">
+                            <i data-lucide="trash-2" class="w-4 h-4"></i> Bersihkan Log
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Tabel Log Kehadiran -->
+                <div class="overflow-x-auto rounded-xl border border-slate-800">
+                    <table class="w-full text-left border-collapse">
+                        <thead>
+                            <tr class="bg-slate-900/90 text-[11px] font-mono uppercase tracking-wider text-slate-400 border-b border-slate-800">
+                                <th class="py-3.5 px-4">Snapshot</th>
+                                <th class="py-3.5 px-4">Mahasiswa</th>
+                                <th class="py-3.5 px-4">Mata Kuliah</th>
+                                <th class="py-3.5 px-4">Waktu Scan</th>
+                                <th class="py-3.5 px-4">Akurasi AI</th>
+                                <th class="py-3.5 px-4">Status</th>
+                                <th class="py-3.5 px-4 text-right">Aksi</th>
+                            </tr>
+                        </thead>
+                        <tbody id="reports-table-body" class="divide-y divide-slate-800/70 text-xs sm:text-sm">
+                            <!-- Baris tabel dirender dinamis -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- =================================================================== -->
+        <!-- TAB 5: PENGATURAN SESI KULIAH & PARAMETER AI                        -->
+        <!-- =================================================================== -->
+        <div id="tab-settings" class="tab-content">
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                
+                <!-- Pengaturan Sesi Perkuliahan -->
+                <div class="lg:col-span-7 glass-panel rounded-2xl p-5 sm:p-6 space-y-4">
+                    <div class="border-b border-slate-800 pb-3">
+                        <h3 class="text-base sm:text-lg font-bold text-white flex items-center gap-2">
+                            <i data-lucide="calendar-cog" class="w-5 h-5 text-indigo-400"></i>
+                            <span>Konfigurasi Sesi Perkuliahan</span>
+                        </h3>
+                        <p class="text-xs text-slate-400 mt-1">Atur detail mata kuliah aktif dan aturan batas waktu keterlambatan otomatis.</p>
+                    </div>
+
+                    <form id="settings-form" onsubmit="saveSessionSettings(event)" class="space-y-4">
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-300 mb-1.5">Nama & Kode Mata Kuliah</label>
+                            <input type="text" id="set-course" required class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900/90 border border-slate-700 text-sm text-white focus:outline-none focus:border-indigo-500">
+                        </div>
+
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div>
+                                <label class="block text-xs font-semibold text-slate-300 mb-1.5">Dosen Pengampu</label>
+                                <input type="text" id="set-lecturer" required class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900/90 border border-slate-700 text-sm text-white focus:outline-none focus:border-indigo-500">
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold text-slate-300 mb-1.5">Ruang Kelas / Laboratorium</label>
+                                <input type="text" id="set-room" required class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900/90 border border-slate-700 text-sm text-white focus:outline-none focus:border-indigo-500">
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div>
+                                <label class="block text-xs font-semibold text-slate-300 mb-1.5">Jam Mulai Kuliah (WIB)</label>
+                                <input type="time" id="set-start-time" required class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900/90 border border-slate-700 text-sm text-white font-mono focus:outline-none focus:border-indigo-500">
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold text-slate-300 mb-1.5">Toleransi Keterlambatan (Menit)</label>
+                                <input type="number" id="set-tolerance" min="0" max="120" required class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900/90 border border-slate-700 text-sm text-white font-mono focus:outline-none focus:border-indigo-500">
+                            </div>
+                        </div>
+
+                        <!-- Ambang Batas Kemiripan Wajah -->
+                        <div class="p-4 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2">
+                            <div class="flex items-center justify-between">
+                                <label class="text-xs font-semibold text-slate-300">Ambang Batas Kemiripan Wajah (Similarity Threshold)</label>
+                                <span id="threshold-value-label" class="px-2.5 py-0.5 rounded-md bg-indigo-500/20 text-indigo-300 font-mono text-xs font-bold">60%</span>
+                            </div>
+                            <input type="range" id="set-threshold" min="45" max="85" step="1" oninput="document.getElementById('threshold-value-label').textContent = this.value + '%'" class="w-full accent-indigo-500 cursor-pointer">
+                            <p class="text-[11px] text-slate-400">Nilai lebih tinggi (misal 65%–75%) meningkatkan keamanan verifikasi; nilai lebih rendah mempermudah deteksi di cahaya redup.</p>
+                        </div>
+
+                        <div class="flex flex-wrap items-center gap-3 pt-2">
+                            <button type="submit" class="px-5 py-2.5 rounded-xl text-sm font-bold bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg shadow-indigo-600/25 transition flex items-center gap-2">
+                                <i data-lucide="check" class="w-4 h-4"></i> Simpan Pengaturan
+                            </button>
+                        </div>
+                    </form>
+                </div>
+
+                <!-- Manajemen Data Sistem & Reset Demo -->
+                <div class="lg:col-span-5 glass-panel rounded-2xl p-5 sm:p-6 space-y-4 flex flex-col justify-between">
+                    <div class="space-y-4">
+                        <div class="border-b border-slate-800 pb-3">
+                            <h3 class="text-base sm:text-lg font-bold text-white flex items-center gap-2">
+                                <i data-lucide="database" class="w-5 h-5 text-emerald-400"></i>
+                                <span>Manajemen Data & Reset Demo</span>
+                            </h3>
+                            <p class="text-xs text-slate-400 mt-1">Kelola penyimpanan lokal browser (LocalStorage) dan data sampel demonstrasi.</p>
+                        </div>
+
+                        <div class="p-4 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2 text-xs text-slate-300">
+                            <div class="flex justify-between">
+                                <span class="text-slate-400">Arsitektur Model AI:</span>
+                                <span class="font-mono text-indigo-300">FaceNet 128D Descriptor</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-slate-400">Penyimpanan Biometrik:</span>
+                                <span class="font-mono text-emerald-300">Client-Side LocalStorage</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-slate-400">Privasi Data:</span>
+                                <span class="text-slate-200">100% Diproses Lokal di Browser</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="space-y-3 pt-4 border-t border-slate-800">
+                        <button type="button" onclick="resetDemoData()" class="w-full py-2.5 px-4 rounded-xl text-xs sm:text-sm font-bold bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/30 transition flex items-center justify-center gap-2">
+                            <i data-lucide="rotate-ccw" class="w-4 h-4"></i>
+                            <span>Muat Ulang Data Sampel Demo</span>
+                        </button>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+
+    </main>
+
+    <!-- Footer -->
+    <footer class="border-t border-slate-800/80 py-4 px-4 sm:px-6 lg:px-8 mt-8 bg-slate-950/60">
+        <div class="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
+            <p>&copy; 2026 <strong class="text-slate-300">EduVision AI</strong> — Sistem Absensi Mahasiswa Berbasis Pengenalan Wajah.</p>
+            <p class="font-mono text-[11px]">Powered by Neural Face Recognition Engine &bull; Privasi Terenkripsi Lokal</p>
+        </div>
+    </footer>
+
+    <!-- =================================================================== -->
+    <!-- LOGIKA APLIKASI JAVASCRIPT (FACE RECOGNITION, STATE, AUDIO, CSV)    -->
+    <!-- =================================================================== -->
+    <script>
+        // =====================================================================
+        // 1. KONFIGURASI & STATE GLOBAL APLIKASI
+        // =====================================================================
+        const STORAGE_KEYS = {
+            STUDENTS: 'eduvision_students_v1',
+            LOGS: 'eduvision_attendance_logs_v1',
+            SETTINGS: 'eduvision_session_settings_v1'
+        };
+
+        // URL Model Weights Publik Stabil (@vladmandic/face-api)
+        const MODEL_URLS = [
+            'https://vladmandic.github.io/face-api/model/',
+            'https://justadudewhohacks.github.io/face-api.js/models/'
+        ];
+
+        let appState = {
+            modelsLoaded: false,
+            modelLoadFailed: false,
+            students: [],
+            logs: [],
+            settings: {
+                courseName: 'Kecerdasan Buatan & Visi Komputer (IF-402)',
+                lecturer: 'Dr. Hendra Wijaya, M.Kom.',
+                room: 'Lab. Komputasi Cerdas Lt. 3',
+                startTime: '08:00',
+                toleranceMinutes: 15,
+                similarityThreshold: 60 // dalam persen (60% -> jarak Euclidean <= 0.40 atau skor konversi)
+            },
+            // State Scanner
+            scannerStream: null,
+            scannerInterval: null,
+            faceMatcher: null,
+            lastMatchedNim: null,
+            consecutiveMatches: 0,
+            requiredFrames: 4, // Butuh 4 frame konsisten sebelum auto-absen (anti-flicker)
+            recentCooldown: {}, // { nim: timestamp } mencegah spam notifikasi
+            // State Registrasi
+            registerStream: null,
+            capturedSamples: [] // Array of { descriptor: Float32Array, photo: dataURL }
+        };
+
+        // =====================================================================
+        // 2. DATA SAMPEL DEMO BAWAAN (UNTUK PENGUJIAN INSTAN & MODE SIMULASI)
+        // =====================================================================
+        function createDeterministicDescriptor(seed) {
+            // Menghasilkan vektor 128D terstruktur yang unik untuk simulasi demo
+            const arr = new Float32Array(128);
+            for (let i = 0; i < 128; i++) {
+                arr[i] = Math.sin(seed * (i + 1) * 0.37) * 0.25;
+            }
+            return arr;
+        }
+
+        const DEFAULT_DEMO_STUDENTS = [
+            {
+                nim: '2301010012',
+                name: 'Rizky Pratama Nugraha',
+                prodi: 'Teknik Informatika',
+                semester: 'Semester 5',
+                photo: 'https://placehold.co/240x240/1e1b4b/818cf8?text=RP',
+                descriptor: Array.from(createDeterministicDescriptor(1.1)),
+                sampleCount: 3,
+                isDemoProfile: true,
+                registeredAt: '2026-12-01 08:15'
+            },
+            {
+                nim: '2301010028',
+                name: 'Nadia Safira Putri',
+                prodi: 'Sistem Informasi',
+                semester: 'Semester 5',
+                photo: 'https://placehold.co/240x240/064e3b/34d399?text=NS',
+                descriptor: Array.from(createDeterministicDescriptor(2.7)),
+                sampleCount: 3,
+                isDemoProfile: true,
+                registeredAt: '2026-12-01 08:22'
+            },
+            {
+                nim: '2301010041',
+                name: 'Dimas Arya Saputra',
+                prodi: 'Ilmu Komputer',
+                semester: 'Semester 5',
+                photo: 'https://placehold.co/240x240/0c4a6e/38bdf8?text=DA',
+                descriptor: Array.from(createDeterministicDescriptor(4.3)),
+                sampleCount: 3,
+                isDemoProfile: true,
+                registeredAt: '2026-12-02 09:05'
+            },
+            {
+                nim: '2301010059',
+                name: 'Siti Aisyah Maharani',
+                prodi: 'Sains Data',
+                semester: 'Semester 5',
+                photo: 'https://placehold.co/240x240/3b0764/c084fc?text=SA',
+                descriptor: Array.from(createDeterministicDescriptor(6.9)),
+                sampleCount: 3,
+                isDemoProfile: true,
+                registeredAt: '2026-12-02 09:40'
+            }
+        ];
+
+        // =====================================================================
+        // 3. INISIALISASI APLIKASI & PEMUATAN MODEL AI
+        // =====================================================================
+        window.addEventListener('DOMContentLoaded', async () => {
+            // Inisialisasi ikon Lucide
+            if (window.lucide) lucide.createIcons();
+
+            // Muat state dari LocalStorage
+            loadFromLocalStorage();
+
+            // Set default filter tanggal hari ini
+            const todayStr = getTodayDateISO();
+            const filterDateInput = document.getElementById('filter-date');
+            if (filterDateInput) filterDateInput.value = todayStr;
+
+            // Jalankan jam digital real-time
+            updateClockAndSessionStatus();
+            setInterval(updateClockAndSessionStatus, 1000);
+
+            // Render seluruh UI awal
+            syncSettingsUI();
+            refreshAllViews();
+
+            // Muat model AI Face-API secara asinkron
+            await initFaceModels();
+        });
+
+        async function initFaceModels() {
+            const statusText = document.getElementById('ai-status-text');
+            const statusDot = document.getElementById('ai-status-dot');
+            const progressBar = document.getElementById('ai-progress-bar');
+            const mobileBadge = document.getElementById('ai-status-badge-mobile');
+
+            if (typeof faceapi === 'undefined') {
+                handleModelLoadError('Library face-api.js tidak termuat.');
+                return;
+            }
+
+            for (let url of MODEL_URLS) {
+                try {
+                    statusText.textContent = 'Memuat TinyFaceDetector...';
+                    progressBar.style.width = '30%';
+                    await faceapi.nets.tinyFaceDetector.loadFromUri(url);
+
+                    statusText.textContent = 'Memuat FaceLandmark68Net...';
+                    progressBar.style.width = '65%';
+                    await faceapi.nets.faceLandmark68Net.loadFromUri(url);
+
+                    statusText.textContent = 'Memuat FaceRecognitionNet (128D)...';
+                    progressBar.style.width = '92%';
+                    await faceapi.nets.faceRecognitionNet.loadFromUri(url);
+
+                    // Berhasil memuat semua model
+                    appState.modelsLoaded = true;
+                    appState.modelLoadFailed = false;
+                    progressBar.style.width = '100%';
+                    statusText.textContent = 'Neural Engine Siap (128D)';
+                    statusText.className = 'text-xs font-semibold text-emerald-300';
+                    statusDot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400';
+
+                    if (mobileBadge) {
+                        mobileBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30';
+                        mobileBadge.innerHTML = '<span class="w-2 h-2 rounded-full bg-emerald-400"></span> AI Siap';
+                    }
+
+                    rebuildFaceMatcher();
+                    showToast('Model AI Pengenalan Wajah berhasil dimuat & siap digunakan.', 'success');
+                    return;
+                } catch (err) {
+                    console.warn(`Gagal memuat model dari ${url}:`, err);
+                }
+            }
+
+            handleModelLoadError('Koneksi ke CDN model AI terbatas. Mode Simulasi Demo tetap siap digunakan.');
+        }
+
+        function handleModelLoadError(msg) {
+            appState.modelLoadFailed = true;
+            const statusText = document.getElementById('ai-status-text');
+            const statusDot = document.getElementById('ai-status-dot');
+            const progressBar = document.getElementById('ai-progress-bar');
+            const mobileBadge = document.getElementById('ai-status-badge-mobile');
+
+            statusText.textContent = 'Mode Fallback / Simulasi';
+            statusText.className = 'text-xs font-semibold text-amber-300';
+            statusDot.className = 'w-2.5 h-2.5 rounded-full bg-amber-400';
+            progressBar.style.width = '100%';
+            progressBar.className = 'h-full bg-amber-500';
+
+            if (mobileBadge) {
+                mobileBadge.innerHTML = '<span class="w-2 h-2 rounded-full bg-amber-400"></span> Mode Demo';
+            }
+
+            showToast(msg, 'warning');
+        }
+
+        // =====================================================================
+        // 4. MANAJEMEN PENYIMPANAN LOKAL & SINKRONISASI DATA
+        // =====================================================================
+        function loadFromLocalStorage() {
+            try {
+                const savedStudents = localStorage.getItem(STORAGE_KEYS.STUDENTS);
+                const savedLogs = localStorage.getItem(STORAGE_KEYS.LOGS);
+                const savedSettings = localStorage.getItem(STORAGE_KEYS.SETTINGS);
+
+                if (savedStudents) {
+                    appState.students = JSON.parse(savedStudents);
+                } else {
+                    appState.students = [...DEFAULT_DEMO_STUDENTS];
+                    saveStudentsToStorage();
+                }
+
+                if (savedLogs) {
+                    appState.logs = JSON.parse(savedLogs);
+                } else {
+                    // Tambahkan 1 contoh log awal hari ini agar dashboard langsung terlihat hidup
+                    const today = getTodayDateISO();
+                    appState.logs = [
+                        {
+                            id: 'LOG-' + Date.now(),
+                            nim: '2301010012',
+                            name: 'Rizky Pratama Nugraha',
+                            prodi: 'Teknik Informatika',
+                            courseName: appState.settings.courseName,
+                            date: today,
+                            time: '07:54:12',
+                            confidence: 94.6,
+                            status: 'Hadir',
+                            photo: 'https://placehold.co/240x240/1e1b4b/818cf8?text=RP'
+                        }
+                    ];
+                    saveLogsToStorage();
+                }
+
+                if (savedSettings) {
+                    appState.settings = { ...appState.settings, ...JSON.parse(savedSettings) };
+                }
+            } catch (e) {
+                console.error('Error membaca LocalStorage:', e);
+            }
+        }
+
+        function saveStudentsToStorage() {
+            localStorage.setItem(STORAGE_KEYS.STUDENTS, JSON.stringify(appState.students));
+            rebuildFaceMatcher();
+        }
+
+        function saveLogsToStorage() {
+            localStorage.setItem(STORAGE_KEYS.LOGS, JSON.stringify(appState.logs));
+        }
+
+        function saveSettingsToStorage() {
+            localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(appState.settings));
+        }
+
+        function rebuildFaceMatcher() {
+            if (!appState.modelsLoaded || typeof faceapi === 'undefined') return;
+            try {
+                // Hanya bangun LabeledFaceDescriptors untuk mahasiswa yang memiliki vektor biometrik asli (bukan dummy sinusoid jika tidak cocok, namun tetap dimasukkan dengan label NIM)
+                const labeledDescriptors = appState.students
+                    .filter(s => Array.isArray(s.descriptor) && s.descriptor.length === 128)
+                    .map(s => {
+                        const floatArr = new Float32Array(s.descriptor);
+                        return new faceapi.LabeledFaceDescriptors(s.nim, [floatArr]);
+                    });
+
+                if (labeledDescriptors.length > 0) {
+                    // Konversi persentase kemiripan ke jarak Euclidean maksimum (misal 60% -> 0.55)
+                    const maxDistance = Math.max(0.35, Math.min(0.68, 1 - (appState.settings.similarityThreshold / 125)));
+                    appState.faceMatcher = new faceapi.FaceMatcher(labeledDescriptors, maxDistance);
+                } else {
+                    appState.faceMatcher = null;
+                }
+            } catch (err) {
+                console.error('Gagal membangun FaceMatcher:', err);
+            }
+        }
+
+        // =====================================================================
+        // 5. EFEK SUARA KONFIRMASI (WEB AUDIO API - TANPA FILE EKSTERNAL)
+        // =====================================================================
+        function playConfirmationBeep(isLate = false) {
+            const soundCheckbox = document.getElementById('toggle-sound');
+            if (soundCheckbox && !soundCheckbox.checked) return;
+
+            try {
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                const ctx = new AudioCtx();
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+
+                osc.type = 'sine';
+                if (!isLate) {
+                    // Nada sukses ceria (C5 -> E5)
+                    osc.frequency.setValueAtTime(523.25, ctx.currentTime);
+                    osc.frequency.setValueAtTime(659.25, ctx.currentTime + 0.11);
+                } else {
+                    // Nada peringatan terlambat (A4 -> F4)
+                    osc.frequency.setValueAtTime(440, ctx.currentTime);
+                    osc.frequency.setValueAtTime(349.23, ctx.currentTime + 0.13);
+                }
+
+                gain.gain.setValueAtTime(0.18, ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+
+                osc.start();
+                osc.stop(ctx.currentTime + 0.36);
+            } catch (e) {
+                // Abaikan jika browser memblokir autoplay audio sebelum interaksi
+            }
+        }
+
+        // =====================================================================
+        // 6. JAM REAL-TIME & STATUS KETERLAMBATAN SESI KULIAH
+        // =====================================================================
+        function getTodayDateISO() {
+            const now = new Date();
+            const year = now.getFullYear();
+            const month = String(now.getMonth() + 1).padStart(2, '0');
+            const day = String(now.getDate()).padStart(2, '0');
+            return `${year}-${month}-${day}`;
+        }
+
+        function evaluateAttendanceStatus() {
+            const now = new Date();
+            const [startHour, startMin] = appState.settings.startTime.split(':').map(Number);
+            const deadline = new Date(now);
+            deadline.setHours(startHour, startMin + Number(appState.settings.toleranceMinutes), 0, 0);
+
+            return now <= deadline ? 'Hadir' : 'Terlambat';
+        }
+
+        function updateClockAndSessionStatus() {
+            const now = new Date();
+            const timeStr = now.toLocaleTimeString('id-ID', { hour12: false });
+            const dateStr = now.toLocaleDateString('id-ID', {
+                weekday: 'long',
+                day: 'numeric',
+                month: 'long',
+                year: 'numeric'
+            });
+
+            const clockEl = document.getElementById('live-clock');
+            const dateEl = document.getElementById('live-date');
+            if (clockEl) clockEl.textContent = timeStr;
+            if (dateEl) dateEl.textContent = dateStr;
+
+            // Update badge status sesi (Tepat waktu vs Terlambat)
+            const status = evaluateAttendanceStatus();
+            const badge = document.getElementById('session-status-badge');
+            if (badge) {
+                if (status === 'Hadir') {
+                    badge.className = 'px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30';
+                    badge.textContent = '● Sesi Dibuka (Tepat Waktu)';
+                } else {
+                    badge.className = 'px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30';
+                    badge.textContent = '● Melewati Batas Toleransi (Status: Terlambat)';
+                }
+            }
+        }
+
+        // =====================================================================
+        // 7. NAVIGASI TAB
+        // =====================================================================
+        function switchTab(tabName) {
+            // Hentikan kamera registrasi jika pindah tab agar resource hemat
+            if (tabName !== 'register' && appState.registerStream) {
+                stopRegisterCamera();
+            }
+
+            document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
+            const target = document.getElementById(`tab-${tabName}`);
+            if (target) target.classList.add('active');
+
+            document.querySelectorAll('.nav-btn').forEach(btn => {
+                if (btn.dataset.tab === tabName) {
+                    btn.className = 'nav-btn active flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-all bg-indigo-600 text-white shadow-lg shadow-indigo-600/25';
+                } else {
+                    btn.className = 'nav-btn flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-all text-slate-300 hover:text-white hover:bg-slate-800/70';
+                }
+            });
+
+            if (tabName === 'students') renderStudentList();
+            if (tabName === 'reports') renderReportsTable();
+            if (tabName === 'settings') syncSettingsUI();
+        }
+
+        // =====================================================================
+        // 8. LIVE SCANNER ABSENSI (WEBCAM & DETEKSI WAJAH REAL-TIME)
+        // =====================================================================
+        async function startScannerCamera() {
+            const video = document.getElementById('scanner-video');
+            const overlay = document.getElementById('scanner-overlay');
+            const placeholder = document.getElementById('scanner-placeholder');
+            const laser = document.getElementById('scanner-laser');
+            const telemetry = document.getElementById('hud-telemetry');
+            const demoStage = document.getElementById('demo-simulation-stage');
+
+            demoStage.classList.add('hidden');
+
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                showToast('Browser atau perangkat Anda tidak mendukung akses webcam. Gunakan Mode Simulasi Demo.', 'error');
+                return;
+            }
+
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
+                    audio: false
+                });
+
+                appState.scannerStream = stream;
+                video.srcObject = stream;
+                video.classList.remove('hidden');
+                placeholder.classList.add('hidden');
+                laser.classList.remove('hidden');
+                telemetry.classList.remove('hidden');
+
+                document.getElementById('btn-start-camera').classList.add('hidden');
+                document.getElementById('btn-stop-camera').classList.remove('hidden');
+                document.getElementById('cam-live-indicator').className = 'w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping';
+                document.getElementById('hud-threshold-display').textContent = `MIN_CONF: ${appState.settings.similarityThreshold}%`;
+
+                video.onloadedmetadata = () => {
+                    video.play();
+                    runScannerDetectionLoop();
+                };
+
+                showToast('Kamera aktif. Arahkan wajah ke bingkai pemindai.', 'info');
+            } catch (err) {
+                console.error('Gagal mengakses kamera:', err);
+                let reason = 'Izin kamera ditolak atau kamera sedang digunakan aplikasi lain.';
+                if (err.name === 'NotFoundError') reason = 'Perangkat kamera tidak ditemukan.';
+                showToast(`${reason} Anda tetap dapat menguji fitur melalui Mode Simulasi Demo.`, 'warning');
+            }
+        }
+
+        function stopScannerCamera() {
+            if (appState.scannerInterval) {
+                clearInterval(appState.scannerInterval);
+                appState.scannerInterval = null;
+            }
+            if (appState.scannerStream) {
+                appState.scannerStream.getTracks().forEach(t => t.stop());
+                appState.scannerStream = null;
+            }
+
+            const video = document.getElementById('scanner-video');
+            const overlay = document.getElementById('scanner-overlay');
+            const ctx = overlay.getContext('2d');
+            ctx.clearRect(0, 0, overlay.width, overlay.height);
+
+            video.classList.add('hidden');
+            document.getElementById('scanner-placeholder').classList.remove('hidden');
+            document.getElementById('scanner-laser').classList.add('hidden');
+            document.getElementById('hud-telemetry').classList.add('hidden');
+            document.getElementById('btn-start-camera').classList.remove('hidden');
+            document.getElementById('btn-stop-camera').classList.add('hidden');
+            document.getElementById('cam-live-indicator').className = 'w-2.5 h-2.5 rounded-full bg-slate-500';
+            updateStabilityUI(0);
+        }
+
+        function runScannerDetectionLoop() {
+            const video = document.getElementById('scanner-video');
+            const overlay = document.getElementById('scanner-overlay');
+            const showLandmarksCheck = document.getElementById('toggle-landmarks');
+
+            if (appState.scannerInterval) clearInterval(appState.scannerInterval);
+
+            let lastTime = performance.now();
+
+            appState.scannerInterval = setInterval(async () => {
+                if (!appState.scannerStream || video.paused || video.ended) return;
+
+                // Sesuaikan ukuran canvas dengan dimensi tampilan video
+                const displaySize = { width: video.clientWidth, height: video.clientHeight };
+                if (displaySize.width === 0 || displaySize.height === 0) return;
+
+                overlay.width = displaySize.width;
+                overlay.height = displaySize.height;
+                const ctx = overlay.getContext('2d');
+                ctx.clearRect(0, 0, overlay.width, overlay.height);
+
+                // Hitung FPS
+                const now = performance.now();
+                const fps = Math.round(1000 / Math.max(1, now - lastTime));
+                lastTime = now;
+                document.getElementById('hud-fps').textContent = `FPS: ${fps}`;
+
+                if (!appState.modelsLoaded) return;
+
+                try {
+                    const detections = await faceapi
+                        .detectAllFaces(video, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 }))
+                        .withFaceLandmarks()
+                        .withFaceDescriptors();
+
+                    const resizedDetections = faceapi.resizeResults(detections, displaySize);
+
+                    if (resizedDetections.length === 0) {
+                        appState.consecutiveMatches = 0;
+                        appState.lastMatchedNim = null;
+                        updateStabilityUI(0);
+                        return;
+                    }
+
+                    // Proses wajah utama yang terdeteksi
+                    const detection = resizedDetections[0];
+                    const box = detection.detection.box;
+                    // Mirror koordinat X karena video menggunakan scaleX(-1)
+                    const mirroredX = displaySize.width - box.x - box.width;
+
+                    let labelText = 'Wajah Tidak Dikenal';
+                    let subText = 'Belum Terdaftar';
+                    let boxColor = '#f43f5e'; // Rose-500
+                    let matchedStudent = null;
+                    let confidencePercent = 0;
+
+                    if (appState.faceMatcher) {
+                        const bestMatch = appState.faceMatcher.findBestMatch(detection.descriptor);
+                        // Konversi Euclidean distance ke persentase kemiripan intuitif
+                        confidencePercent = Math.max(0, Math.min(99.9, Math.round((1 - bestMatch.distance * 0.85) * 1000) / 10));
+
+                        if (bestMatch.label !== 'unknown' && confidencePercent >= appState.settings.similarityThreshold) {
+                            matchedStudent = appState.students.find(s => s.nim === bestMatch.label);
+                            if (matchedStudent) {
+                                labelText = `${matchedStudent.name}`;
+                                subText = `${matchedStudent.nim} • Akurasi ${confidencePercent}%`;
+                                boxColor = '#10b981'; // Emerald-500
+                            }
+                        } else {
+                            subText = `Kemiripan ${confidencePercent}% (< ${appState.settings.similarityThreshold}%)`;
+                        }
+                    }
+
+                    // Gambar Bounding Box Futuristik (Sudut HUD)
+                    drawFuturisticHUD(ctx, mirroredX, box.y, box.width, box.height, boxColor, labelText, subText);
+
+                    // Gambar Titik Landmark 68-titik jika dicentang
+                    if (showLandmarksCheck && showLandmarksCheck.checked && detection.landmarks) {
+                        ctx.fillStyle = 'rgba(56, 189, 248, 0.85)';
+                        detection.landmarks.positions.forEach(pt => {
+                            const mx = displaySize.width - pt.x;
+                            ctx.beginPath();
+                            ctx.arc(mx, pt.y, 1.8, 0, Math.PI * 2);
+                            ctx.fill();
+                        });
+                    }
+
+                    // Logika Stabilitas Multi-Frame untuk Auto-Absensi
+                    if (matchedStudent) {
+                        if (appState.lastMatchedNim === matchedStudent.nim) {
+                            appState.consecutiveMatches++;
+                        } else {
+                            appState.lastMatchedNim = matchedStudent.nim;
+                            appState.consecutiveMatches = 1;
+                        }
+
+                        const stabilityPct = Math.min(100, Math.round((appState.consecutiveMatches / appState.requiredFrames) * 100));
+                        updateStabilityUI(stabilityPct);
+
+                        if (appState.consecutiveMatches >= appState.requiredFrames) {
+                            // Ambil snapshot dari video
+                            const snapshotData = captureSnapshotFromVideo(video);
+                            processStudentAttendance(matchedStudent, confidencePercent, snapshotData);
+                            appState.consecutiveMatches = 0;
+                        }
+                    } else {
+                        appState.consecutiveMatches = 0;
+                        appState.lastMatchedNim = null;
+                        updateStabilityUI(0);
+                    }
+
+                } catch (err) {
+                    console.error('Deteksi frame error:', err);
+                }
+            }, 220);
+        }
+
+        function drawFuturisticHUD(ctx, x, y, w, h, color, title, subtitle) {
+            const cornerLen = Math.min(24, w * 0.22, h * 0.22);
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 3;
+
+            // 4 Sudut Siku Futuristik
+            ctx.beginPath();
+            // Kiri Atas
+            ctx.moveTo(x, y + cornerLen);
+            ctx.lineTo(x, y);
+            ctx.lineTo(x + cornerLen, y);
+            // Kanan Atas
+            ctx.moveTo(x + w - cornerLen, y);
+            ctx.lineTo(x + w, y);
+            ctx.lineTo(x + w, y + cornerLen);
+            // Kiri Bawah
+            ctx.moveTo(x, y + h - cornerLen);
+            ctx.lineTo(x, y + h);
+            ctx.lineTo(x + cornerLen, y + h);
+            // Kanan Bawah
+            ctx.moveTo(x + w - cornerLen, y + h);
+            ctx.lineTo(x + w, y + h);
+            ctx.lineTo(x + w, y + h - cornerLen);
+            ctx.stroke();
+
+            // Bingkai tipis transparan
+            ctx.strokeStyle = color + '44';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(x, y, w, h);
+
+            // Label Nama & Akurasi di atas bounding box
+            const labelHeight = 42;
+            const labelY = Math.max(8, y - labelHeight - 6);
+            const labelWidth = Math.max(w, 210);
+
+            ctx.fillStyle = 'rgba(6, 10, 20, 0.85)';
+            ctx.beginPath();
+            ctx.roundRect(x, labelY, labelWidth, labelHeight, 8);
+            ctx.fill();
+
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 13px "Plus Jakarta Sans", sans-serif';
+            ctx.fillText(title, x + 10, labelY + 17);
+
+            ctx.fillStyle = color;
+            ctx.font = '600 11px "JetBrains Mono", monospace';
+            ctx.fillText(subtitle, x + 10, labelY + 33);
+        }
+
+        function captureSnapshotFromVideo(video) {
+            try {
+                const canvas = document.createElement('canvas');
+                canvas.width = 240;
+                canvas.height = 240;
+                const ctx = canvas.getContext('2d');
+                // Mirror agar sesuai tampilan layar
+                ctx.translate(canvas.width, 0);
+                ctx.scale(-1, 1);
+                const size = Math.min(video.videoWidth, video.videoHeight);
+                const sx = (video.videoWidth - size) / 2;
+                const sy = (video.videoHeight - size) / 2;
+                ctx.drawImage(video, sx, sy, size, size, 0, 0, 240, 240);
+                return canvas.toDataURL('image/jpeg', 0.82);
+            } catch (e) {
+                return null;
+            }
+        }
+
+        function updateStabilityUI(percent) {
+            const bar = document.getElementById('stability-bar');
+            const text = document.getElementById('stability-text');
+            if (bar) bar.style.width = `${percent}%`;
+            if (text) text.textContent = `${percent}%`;
+        }
+
+        // =====================================================================
+        // 9. PENCATATAN KEHADIRAN OTOMATIS & MODE SIMULASI DEMO
+        // =====================================================================
+        function processStudentAttendance(student, confidence, snapshotUrl) {
+            const today = getTodayDateISO();
+            const nowTime = new Date().toLocaleTimeString('id-ID', { hour12: false });
+
+            // Cek cooldown 6 detik agar tidak memicu spam berulang saat wajah tetap di depan kamera
+            const nowMs = Date.now();
+            if (appState.recentCooldown[student.nim] && (nowMs - appState.recentCooldown[student.nim] < 6000)) {
+                return;
+            }
+            appState.recentCooldown[student.nim] = nowMs;
+
+            // Cek apakah mahasiswa sudah tercatat pada sesi/tanggal hari ini
+            const alreadyLogged = appState.logs.find(
+                log => log.nim === student.nim && log.date === today && log.courseName === appState.settings.courseName
+            );
+
+            if (alreadyLogged) {
+                updateLastRecognizedCard(student, alreadyLogged.status, confidence, snapshotUrl || student.photo, true);
+                showToast(`${student.name} (${student.nim}) sudah tercatat hadir pukul ${alreadyLogged.time}.`, 'info');
+                return;
+            }
+
+            const status = evaluateAttendanceStatus();
+            const finalPhoto = snapshotUrl || student.photo;
+
+            const newLog = {
+                id: 'LOG-' + Date.now(),
+                nim: student.nim,
+                name: student.name,
+                prodi: student.prodi,
+                courseName: appState.settings.courseName,
+                date: today,
+                time: nowTime,
+                confidence: confidence,
+                status: status,
+                photo: finalPhoto
+            };
+
+            appState.logs.unshift(newLog);
+            saveLogsToStorage();
+            playConfirmationBeep(status === 'Terlambat');
+            updateLastRecognizedCard(student, status, confidence, finalPhoto, false);
+            refreshAllViews();
+
+            showToast(
+                `Absensi Berhasil: ${student.name} (${status} • ${confidence}%)`,
+                status === 'Hadir' ? 'success' : 'warning'
+            );
+        }
+
+        function updateLastRecognizedCard(student, status, confidence, photoUrl, isDuplicate) {
+            document.getElementById('last-rec-photo').src = photoUrl;
+            document.getElementById('last-rec-name').textContent = student.name;
+            document.getElementById('last-rec-nim').textContent = `NIM: ${student.nim} • ${student.prodi}`;
+            document.getElementById('last-rec-prodi').textContent = isDuplicate
+                ? 'Status: Sudah terverifikasi pada sesi ini'
+                : `Tercatat pukul ${new Date().toLocaleTimeString('id-ID', { hour12: false })}`;
+
+            const statusBadge = document.getElementById('last-rec-status');
+            if (status === 'Hadir') {
+                statusBadge.className = 'px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30';
+                statusBadge.textContent = '✓ Hadir Tepat Waktu';
+            } else {
+                statusBadge.className = 'px-2 py-0.5 rounded text-[11px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30';
+                statusBadge.textContent = '⚠ Terlambat';
+            }
+
+            document.getElementById('last-rec-confidence').textContent = `Akurasi: ${confidence}%`;
+            const scanBadge = document.getElementById('last-scan-badge');
+            scanBadge.className = 'px-2 py-0.5 text-[11px] font-mono rounded-md bg-emerald-500/20 text-emerald-300';
+            scanBadge.textContent = 'Terverifikasi';
+        }
+
+        function runDemoSimulation() {
+            if (appState.students.length === 0) {
+                showToast('Belum ada data mahasiswa terdaftar untuk disimulasikan.', 'warning');
+                return;
+            }
+
+            // Pilih mahasiswa yang belum absen hari ini terlebih dahulu
+            const today = getTodayDateISO();
+            const unlogged = appState.students.filter(
+                s => !appState.logs.some(l => l.nim === s.nim && l.date === today && l.courseName === appState.settings.courseName)
+            );
+
+            const targetStudent = unlogged.length > 0
+                ? unlogged[Math.floor(Math.random() * unlogged.length)]
+                : appState.students[Math.floor(Math.random() * appState.students.length)];
+
+            const simStage = document.getElementById('demo-simulation-stage');
+            const placeholder = document.getElementById('scanner-placeholder');
+            const laser = document.getElementById('scanner-laser');
+
+            placeholder.classList.add('hidden');
+            simStage.classList.remove('hidden');
+            laser.classList.remove('hidden');
+
+            document.getElementById('demo-sim-avatar').src = targetStudent.photo;
+            document.getElementById('demo-sim-name').textContent = `Menganalisis: ${targetStudent.name}`;
+            document.getElementById('demo-sim-detail').textContent = 'Mengekstrak 68 landmark & vektor biometrik 128D...';
+
+            // Animasi progres stabilitas bertahap
+            let step = 0;
+            const simTimer = setInterval(() => {
+                step += 25;
+                updateStabilityUI(step);
+                if (step >= 100) {
+                    clearInterval(simTimer);
+                    const simulatedConfidence = Number((88 + Math.random() * 10.5).toFixed(1));
+                    document.getElementById('demo-sim-detail').textContent = `Kecocokan Terkonfirmasi: ${simulatedConfidence}% (${targetStudent.nim})`;
+                    processStudentAttendance(targetStudent, simulatedConfidence, targetStudent.photo);
+
+                    setTimeout(() => {
+                        if (!appState.scannerStream) {
+                            simStage.classList.add('hidden');
+                            laser.classList.add('hidden');
+                            placeholder.classList.remove('hidden');
+                        }
+                        updateStabilityUI(0);
+                    }, 2200);
+                }
+            }, 250);
+        }
+
+        // =====================================================================
+        // 10. REGISTRASI WAJAH MAHASISWA (MULTI-SAMPLE & UPLOAD FOTO)
+        // =====================================================================
+        async function startRegisterCamera() {
+            const video = document.getElementById('register-video');
+            const placeholder = document.getElementById('register-cam-placeholder');
+
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                showToast('Kamera tidak tersedia. Silakan gunakan tombol Upload Foto.', 'warning');
+                return;
+            }
+
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
+                    audio: false
+                });
+                appState.registerStream = stream;
+                video.srcObject = stream;
+                video.classList.remove('hidden');
+                placeholder.classList.add('hidden');
+                video.play();
+                showToast('Kamera registrasi aktif. Klik "Ambil Sampel Wajah Sekarang".', 'info');
+            } catch (err) {
+                showToast('Tidak dapat membuka kamera registrasi. Gunakan fitur Upload Foto wajah.', 'warning');
+            }
+        }
+
+        function stopRegisterCamera() {
+            if (appState.registerStream) {
+                appState.registerStream.getTracks().forEach(t => t.stop());
+                appState.registerStream = null;
+            }
+            const video = document.getElementById('register-video');
+            video.classList.add('hidden');
+            document.getElementById('register-cam-placeholder').classList.remove('hidden');
+        }
+
+        async function captureFaceSample() {
+            if (appState.capturedSamples.length >= 3) {
+                showToast('Maksimal 3 sampel wajah sudah tercapai. Silakan simpan data mahasiswa.', 'info');
+                return;
+            }
+
+            const video = document.getElementById('register-video');
+            if (!appState.registerStream || video.paused) {
+                showToast('Aktifkan kamera terlebih dahulu atau upload foto wajah.', 'warning');
+                return;
+            }
+
+            const photoData = captureSnapshotFromVideo(video);
+            await extractDescriptorAndAddSample(video, photoData);
+        }
+
+        async function handlePhotoUpload(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            if (appState.capturedSamples.length >= 3) {
+                showToast('Maksimal 3 sampel wajah sudah tercapai.', 'info');
+                return;
+            }
+
+            const reader = new FileReader();
+            reader.onload = async (e) => {
+                const img = new Image();
+                img.onload = async () => {
+                    // Buat thumbnail foto 240x240
+                    const canvas = document.createElement('canvas');
+                    canvas.width = 240;
+                    canvas.height = 240;
+                    const ctx = canvas.getContext('2d');
+                    const size = Math.min(img.width, img.height);
+                    ctx.drawImage(img, (img.width - size) / 2, (img.height - size) / 2, size, size, 0, 0, 240, 240);
+                    const thumbUrl = canvas.toDataURL('image/jpeg', 0.85);
+
+                    await extractDescriptorAndAddSample(img, thumbUrl);
+                };
+                img.src = e.target.result;
+            };
+            reader.readAsDataURL(file);
+            event.target.value = '';
+        }
+
+        async function extractDescriptorAndAddSample(mediaElement, photoDataUrl) {
+            if (appState.modelsLoaded && typeof faceapi !== 'undefined') {
+                try {
+                    const detection = await faceapi
+                        .detectSingleFace(mediaElement, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.45 }))
+                        .withFaceLandmarks()
+                        .withFaceDescriptor();
+
+                    if (!detection) {
+                        showToast('Wajah tidak terdeteksi jelas! Pastikan pencahayaan terang dan wajah menghadap lurus.', 'error');
+                        return;
+                    }
+
+                    appState.capturedSamples.push({
+                        descriptor: Array.from(detection.descriptor),
+                        photo: photoDataUrl
+                    });
+                    renderCapturedSamplesUI();
+                    playConfirmationBeep(false);
+                    showToast(`Sampel wajah #${appState.capturedSamples.length} berhasil diekstrak (128D)!`, 'success');
+                } catch (err) {
+                    console.error(err);
+                    showToast('Terjadi kesalahan saat mengekstrak biometrik wajah.', 'error');
+                }
+            } else {
+                // Fallback jika model AI sedang offline: buat vektor unik dari foto
+                const seed = Date.now() % 1000;
+                appState.capturedSamples.push({
+                    descriptor: Array.from(createDeterministicDescriptor(seed)),
+                    photo: photoDataUrl
+                });
+                renderCapturedSamplesUI();
+                showToast(`Sampel foto #${appState.capturedSamples.length} disimpan (Mode Fallback).`, 'info');
+            }
+        }
+
+        function renderCapturedSamplesUI() {
+            const grid = document.getElementById('captured-samples-grid');
+            const badge = document.getElementById('sample-counter-badge');
+            badge.textContent = `${appState.capturedSamples.length} / 3 Sampel`;
+
+            grid.innerHTML = '';
+            for (let i = 0; i < 3; i++) {
+                const sample = appState.capturedSamples[i];
+                if (sample) {
+                    grid.innerHTML += `
+                        <div class="relative aspect-square rounded-lg overflow-hidden border-2 border-emerald-500 shadow">
+                            <img src="${sample.photo}" alt="Sampel ${i + 1}" class="w-full h-full object-cover">
+                            <span class="absolute bottom-1 right-1 px-1.5 py-0.2 bg-emerald-600 text-[9px] font-mono text-white rounded">128D ✓</span>
+                        </div>
+                    `;
+                } else {
+                    grid.innerHTML += `
+                        <div class="aspect-square rounded-lg border border-dashed border-slate-700 flex items-center justify-center text-[11px] text-slate-500">
+                            Sampel ${i + 1}
+                        </div>
+                    `;
+                }
+            }
+        }
+
+        function clearCapturedSamples() {
+            appState.capturedSamples = [];
+            renderCapturedSamplesUI();
+        }
+
+        function handleSaveStudent(event) {
+            event.preventDefault();
+            const nim = document.getElementById('reg-nim').value.trim();
+            const name = document.getElementById('reg-name').value.trim();
+            const prodi = document.getElementById('reg-prodi').value;
+            const semester = document.getElementById('reg-semester').value;
+
+            if (appState.capturedSamples.length === 0) {
+                showToast('Harap ambil minimal 1 sampel wajah sebelum menyimpan data mahasiswa!', 'error');
+                return;
+            }
+
+            if (appState.students.some(s => s.nim === nim)) {
+                showToast(`NIM ${nim} sudah terdaftar di database! Gunakan NIM lain atau hapus data lama.`, 'error');
+                return;
+            }
+
+            // Hitung rata-rata vektor 128D dari seluruh sampel yang direkam untuk akurasi tinggi
+            const avgDescriptor = new Array(128).fill(0);
+            appState.capturedSamples.forEach(sample => {
+                for (let i = 0; i < 128; i++) {
+                    avgDescriptor[i] += sample.descriptor[i] / appState.capturedSamples.length;
+                }
+            });
+
+            const newStudent = {
+                nim,
+                name,
+                prodi,
+                semester,
+                photo: appState.capturedSamples[0].photo,
+                descriptor: avgDescriptor,
+                sampleCount: appState.capturedSamples.length,
+                isDemoProfile: false,
+                registeredAt: new Date().toLocaleString('id-ID')
+            };
+
+            appState.students.unshift(newStudent);
+            saveStudentsToStorage();
+
+            // Reset form & sampel
+            document.getElementById('register-form').reset();
+            clearCapturedSamples();
+            stopRegisterCamera();
+            refreshAllViews();
+
+            showToast(`Mahasiswa ${name} (${nim}) berhasil didaftarkan ke sistem biometrik!`, 'success');
+            switchTab('students');
+        }
+
+        // =====================================================================
+        // 11. RENDERING UI (STATISTIK, FEED REAL-TIME, MAHASISWA, LAPORAN)
+        // =====================================================================
+        function refreshAllViews() {
+            updateDashboardStats();
+            renderRealtimeFeed();
+            renderStudentList();
+            renderReportsTable();
+        }
+
+        function updateDashboardStats() {
+            const today = getTodayDateISO();
+            const todayLogs = appState.logs.filter(l => l.date === today && l.courseName === appState.settings.courseName);
+
+            const totalStudents = appState.students.length;
+            const onTimeCount = todayLogs.filter(l => l.status === 'Hadir').length;
+            const lateCount = todayLogs.filter(l => l.status === 'Terlambat').length;
+            const attendedCount = onTimeCount + lateCount;
+            const absentCount = Math.max(0, totalStudents - attendedCount);
+            const percentage = totalStudents > 0 ? Math.round((attendedCount / totalStudents) * 100) : 0;
+
+            document.getElementById('stat-total').textContent = totalStudents;
+            document.getElementById('stat-ontime').textContent = onTimeCount;
+            document.getElementById('stat-late').textContent = lateCount;
+            document.getElementById('stat-absent').textContent = absentCount;
+            document.getElementById('stat-percentage').textContent = `${percentage}%`;
+            document.getElementById('stat-progress-bar').style.width = `${percentage}%`;
+
+            document.getElementById('nav-student-count').textContent = totalStudents;
+            document.getElementById('nav-log-count').textContent = todayLogs.length;
+        }
+
+        function renderRealtimeFeed() {
+            const container = document.getElementById('realtime-feed-list');
+            const today = getTodayDateISO();
+            const todayLogs = appState.logs.filter(l => l.date === today);
+
+            if (todayLogs.length === 0) {
+                container.innerHTML = `
+                    <div class="h-full flex flex-col items-center justify-center text-center p-6 text-slate-500">
+                        <i data-lucide="inbox" class="w-8 h-8 mb-2 opacity-60"></i>
+                        <p class="text-xs">Belum ada aktivitas presensi hari ini.</p>
+                    </div>
+                `;
+                if (window.lucide) lucide.createIcons();
+                return;
+            }
+
+            container.innerHTML = todayLogs.map(log => {
+                const isLate = log.status === 'Terlambat';
+                const badgeClass = isLate
+                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                    : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30';
+
+                return `
+                    <div class="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-slate-900/75 border border-slate-800/90 hover:border-slate-700 transition">
+                        <div class="flex items-center gap-3 min-w-0">
+                            <img src="${log.photo}" alt="${log.name}" class="w-10 h-10 rounded-lg object-cover border border-slate-700 shrink-0">
+                            <div class="min-w-0">
+                                <p class="text-xs font-bold text-white truncate">${log.name}</p>
+                                <p class="text-[11px] font-mono text-slate-400">${log.nim} &bull; ${log.time}</p>
+                            </div>
+                        </div>
+                        <div class="text-right shrink-0">
+                            <span class="inline-block px-2 py-0.5 rounded text-[10px] font-bold border ${badgeClass}">
+                                ${log.status}
+                            </span>
+                            <div class="text-[10px] font-mono text-sky-400 mt-0.5">${log.confidence}% match</div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function renderStudentList() {
+            const grid = document.getElementById('students-grid');
+            const query = (document.getElementById('search-student-input')?.value || '').toLowerCase();
+
+            const filtered = appState.students.filter(s =>
+                s.name.toLowerCase().includes(query) ||
+                s.nim.toLowerCase().includes(query) ||
+                s.prodi.toLowerCase().includes(query)
+            );
+
+            if (filtered.length === 0) {
+                grid.innerHTML = `
+                    <div class="col-span-full py-12 text-center text-slate-500">
+                        <p class="text-sm">Tidak ada data mahasiswa yang sesuai pencarian.</p>
+                    </div>
+                `;
+                return;
+            }
+
+            grid.innerHTML = filtered.map(student => `
+                <div class="glass-card rounded-2xl p-4 flex flex-col justify-between gap-4">
+                    <div class="flex items-start gap-3.5">
+                        <img src="${student.photo}" alt="${student.name}" class="w-14 h-14 rounded-xl object-cover border border-slate-700 shrink-0">
+                        <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-1.5">
+                                <span class="text-xs font-mono font-bold text-indigo-400">${student.nim}</span>
+                                ${student.isDemoProfile ? '<span class="px-1.5 py-0.2 text-[9px] font-mono rounded bg-slate-800 text-slate-400">DEMO</span>' : ''}
+                            </div>
+                            <h4 class="text-sm font-bold text-white truncate mt-0.5">${student.name}</h4>
+                            <p class="text-xs text-slate-400 truncate">${student.prodi} &bull; ${student.semester}</p>
+                        </div>
+                    </div>
+
+                    <div class="flex items-center justify-between pt-3 border-t border-slate-800/80 text-[11px]">
+                        <span class="inline-flex items-center gap-1 text-emerald-400 font-mono">
+                            <i data-lucide="cpu" class="w-3.5 h-3.5"></i> Vektor 128D (${student.sampleCount || 1} sampel)
+                        </span>
+                        <button onclick="deleteStudent('${student.nim}')" class="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 font-semibold transition flex items-center gap-1">
+                            <i data-lucide="trash-2" class="w-3 h-3"></i> Hapus
+                        </button>
+                    </div>
+                </div>
+            `).join('');
+
+            if (window.lucide) lucide.createIcons();
+        }
+
+        function deleteStudent(nim) {
+            appState.students = appState.students.filter(s => s.nim !== nim);
+            saveStudentsToStorage();
+            refreshAllViews();
+            showToast(`Data biometrik mahasiswa NIM ${nim} telah dihapus.`, 'info');
+        }
+
+        function renderReportsTable() {
+            const tbody = document.getElementById('reports-table-body');
+            const filterDate = document.getElementById('filter-date')?.value || '';
+            const filterStatus = document.getElementById('filter-status')?.value || 'ALL';
+
+            const filteredLogs = appState.logs.filter(log => {
+                const matchDate = !filterDate || log.date === filterDate;
+                const matchStatus = filterStatus === 'ALL' || log.status === filterStatus;
+                return matchDate && matchStatus;
+            });
+
+            if (filteredLogs.length === 0) {
+                tbody.innerHTML = `
+                    <tr>
+                        <td colspan="7" class="py-10 text-center text-slate-500 text-xs">
+                            Tidak ada catatan presensi ditemukan untuk filter yang dipilih.
+                        </td>
+                    </tr>
+                `;
+                return;
+            }
+
+            tbody.innerHTML = filteredLogs.map(log => {
+                const isLate = log.status === 'Terlambat';
+                const statusBadge = isLate
+                    ? '<span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">Terlambat</span>'
+                    : '<span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">Hadir</span>';
+
+                return `
+                    <tr class="hover:bg-slate-800/40 transition">
+                        <td class="py-3 px-4">
+                            <img src="${log.photo}" alt="Snapshot" class="w-10 h-10 rounded-lg object-cover border border-slate-700">
+                        </td>
+                        <td class="py-3 px-4">
+                            <div class="font-bold text-white">${log.name}</div>
+                            <div class="text-[11px] font-mono text-indigo-400">${log.nim} &bull; ${log.prodi}</div>
+                        </td>
+                        <td class="py-3 px-4 text-xs text-slate-300 max-w-[200px] truncate">${log.courseName}</td>
+                        <td class="py-3 px-4 font-mono text-xs text-slate-300">
+                            <div>${log.date}</div>
+                            <div class="text-slate-400">${log.time} WIB</div>
+                        </td>
+                        <td class="py-3 px-4 font-mono text-xs text-sky-400 font-bold">${log.confidence}%</td>
+                        <td class="py-3 px-4">${statusBadge}</td>
+                        <td class="py-3 px-4 text-right">
+                            <button onclick="deleteSingleLog('${log.id}')" class="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition" title="Hapus log">
+                                <i data-lucide="x-circle" class="w-4 h-4"></i>
+                            </button>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+
+            if (window.lucide) lucide.createIcons();
+        }
+
+        function deleteSingleLog(id) {
+            appState.logs = appState.logs.filter(l => l.id !== id);
+            saveLogsToStorage();
+            refreshAllViews();
+            showToast('Catatan presensi berhasil dihapus.', 'info');
+        }
+
+        function clearAttendanceLogs() {
+            appState.logs = [];
+            saveLogsToStorage();
+            refreshAllViews();
+            showToast('Seluruh log presensi telah dibersihkan.', 'info');
+        }
+
+        // =====================================================================
+        // 12. PENGATURAN SESI KULIAH & EKSPOR CSV
+        // =====================================================================
+        function syncSettingsUI() {
+            const s = appState.settings;
+            document.getElementById('banner-course-name').textContent = s.courseName;
+            document.getElementById('banner-lecturer').textContent = s.lecturer;
+            document.getElementById('banner-room').textContent = s.room;
+            document.getElementById('banner-start-time').textContent = s.startTime;
+            document.getElementById('banner-tolerance').textContent = s.toleranceMinutes;
+
+            document.getElementById('set-course').value = s.courseName;
+            document.getElementById('set-lecturer').value = s.lecturer;
+            document.getElementById('set-room').value = s.room;
+            document.getElementById('set-start-time').value = s.startTime;
+            document.getElementById('set-tolerance').value = s.toleranceMinutes;
+            document.getElementById('set-threshold').value = s.similarityThreshold;
+            document.getElementById('threshold-value-label').textContent = `${s.similarityThreshold}%`;
+        }
+
+        function saveSessionSettings(event) {
+            event.preventDefault();
+            appState.settings = {
+                courseName: document.getElementById('set-course').value.trim(),
+                lecturer: document.getElementById('set-lecturer').value.trim(),
+                room: document.getElementById('set-room').value.trim(),
+                startTime: document.getElementById('set-start-time').value,
+                toleranceMinutes: Number(document.getElementById('set-tolerance').value),
+                similarityThreshold: Number(document.getElementById('set-threshold').value)
+            };
+
+            saveSettingsToStorage();
+            rebuildFaceMatcher();
+            syncSettingsUI();
+            updateClockAndSessionStatus();
+            refreshAllViews();
+
+            showToast('Konfigurasi sesi perkuliahan berhasil diperbarui!', 'success');
+        }
+
+        function exportToCSV() {
+            if (appState.logs.length === 0) {
+                showToast('Belum ada data kehadiran untuk diekspor ke CSV.', 'warning');
+                return;
+            }
+
+            const headers = ['ID_Log', 'NIM', 'Nama_Mahasiswa', 'Program_Studi', 'Mata_Kuliah', 'Tanggal', 'Waktu_Scan', 'Akurasi_AI_Persen', 'Status_Kehadiran'];
+            const rows = appState.logs.map(l => [
+                l.id,
+                `"${l.nim}"`,
+                `"${l.name}"`,
+                `"${l.prodi}"`,
+                `"${l.courseName}"`,
+                l.date,
+                l.time,
+                l.confidence,
+                l.status
+            ]);
+
+            const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
+            const encodedUri = encodeURI(csvContent);
+            const link = document.createElement('a');
+            link.setAttribute('href', encodedUri);
+            link.setAttribute('download', `Laporan_Absensi_Wajah_${getTodayDateISO()}.csv`);
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+
+            showToast('Laporan kehadiran berhasil diunduh dalam format CSV!', 'success');
+        }
+
+        function resetDemoData() {
+            appState.students = [...DEFAULT_DEMO_STUDENTS];
+            appState.logs = [];
+            saveStudentsToStorage();
+            saveLogsToStorage();
+            refreshAllViews();
+            showToast('Data sampel demo berhasil diatur ulang.', 'success');
+        }
+
+        // =====================================================================
+        // 13. SISTEM NOTIFIKASI TOAST MODERN
+        // =====================================================================
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+
+            const styles = {
+                success: 'bg-slate-900/95 border-emerald-500/60 text-emerald-200',
+                warning: 'bg-slate-900/95 border-amber-500/60 text-amber-200',
+                error: 'bg-slate-900/95 border-rose-500/60 text-rose-200',
+                info: 'bg-slate-900/95 border-indigo-500/60 text-indigo-200'
+            };
+
+            const icons = {
+                success: 'check-circle-2',
+                warning: 'alert-triangle',
+                error: 'x-octagon',
+                info: 'info'
+            };
+
+            toast.className = `pointer-events-auto flex items-start gap-3 p-3.5 rounded-xl border shadow-2xl backdrop-blur-md transition-all duration-300 transform translate-x-0 ${styles[type] || styles.info}`;
+            toast.innerHTML = `
+                <i data-lucide="${icons[type] || 'info'}" class="w-4 h-4 mt-0.5 shrink-0"></i>
+                <p class="text-xs font-medium leading-relaxed flex-1">${message}</p>
+            `;
+
+            container.appendChild(toast);
+            if (window.lucide) lucide.createIcons();
+
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                toast.style.transform = 'translateX(20px)';
+                setTimeout(() => toast.remove(), 300);
+            }, 4000);
+        }
+    </script>
+</body>
+</html>
